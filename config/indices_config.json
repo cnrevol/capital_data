@@ -49,12 +49,21 @@
       "base_point": 1000,
       "base_date": "2004-12-31"
     },
-    "022456.OF": {
-      "name": "招商中证A500ETF",
-      "akshare_symbol": "022456",
-      "launch_date": "2005-01-04",
-      "base_point": 1000,
-      "base_date": "2004-12-31"
+    "159380.SZ": {
+      "name": "A500ETF易方达",
+      "akshare_symbol": "159380",
+      "launch_date": "2024-09-20",
+      "data_type": "etf",
+      "base_point": 1.0,
+      "base_date": "2024-09-19"
+    },
+    "159338.SZ": {
+      "name": "博时中证A500ETF",
+      "akshare_symbol": "159338",
+      "launch_date": "2024-09-20",
+      "data_type": "etf",
+      "base_point": 1.0,
+      "base_date": "2024-09-19"
     }
   },
   "data_source": "akshare",

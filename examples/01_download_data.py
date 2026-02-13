@@ -22,7 +22,7 @@ def main():
     # 创建数据采集器
     collector = DataCollector(
         data_dir='./data',
-        config_path='./capital_data/config/indices_config.json'
+        config_path='./config/indices_config.json'
     )
     
     # 显示支持的指数列表

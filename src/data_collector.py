@@ -120,10 +120,10 @@ class DataCollector:
     
     def fetch_index_data(self, index_code, start_date=None, end_date=None):
         """
-        获取指数历史数据
+        获取指数或ETF历史数据
         
         Args:
-            index_code: 指数代码，如 '000016.SH'
+            index_code: 指数代码，如 '000016.SH' 或 ETF代码如 '159380.SZ'
             start_date: 开始日期，格式 'YYYY-MM-DD'
             end_date: 结束日期，格式 'YYYY-MM-DD'
             
@@ -135,6 +135,7 @@ class DataCollector:
         
         index_info = self.SUPPORTED_INDICES[index_code]
         akshare_symbol = index_info['akshare_symbol']
+        data_type = index_info.get('data_type', 'index')  # 默认为指数类型
         
         # 设置默认日期范围
         if start_date is None:
@@ -142,25 +143,63 @@ class DataCollector:
         if end_date is None:
             end_date = datetime.now().strftime('%Y-%m-%d')
         
-        self.logger.info(f"Fetching data for {index_info['name']} ({index_code})")
+        self.logger.info(f"Fetching data for {index_info['name']} ({index_code}) - Type: {data_type}")
         self.logger.info(f"Date range: {start_date} to {end_date}")
         
         try:
-            # 使用AKShare获取数据
-            df = ak.stock_zh_index_daily(symbol=akshare_symbol)
+            # 根据数据类型选择不同的AKShare函数
+            if data_type == 'etf':
+                # ETF使用stock_zh_a_hist函数
+                # 转换日期格式为YYYYMMDD
+                start_date_str = start_date.replace('-', '')
+                end_date_str = end_date.replace('-', '')
+                
+                df = ak.stock_zh_a_hist(
+                    symbol=akshare_symbol,
+                    period='daily',
+                    start_date=start_date_str,
+                    end_date=end_date_str,
+                    adjust=''
+                )
+                
+                if df is None or df.empty:
+                    self.logger.warning(f"No data retrieved for {index_code}")
+                    return None
+                
+                # 标准化列名以匹配指数数据格式
+                column_mapping = {
+                    '日期': 'date',
+                    '开盘': 'open',
+                    '收盘': 'close',
+                    '最高': 'high',
+                    '最低': 'low',
+                    '成交量': 'volume',
+                    '成交额': 'amount',
+                    '涨跌幅': 'pct_change',
+                    '涨跌额': 'change',
+                    '换手率': 'turnover'
+                }
+                df = df.rename(columns=column_mapping)
+                
+                # 转换日期格式
+                df['date'] = pd.to_datetime(df['date'])
+                
+            else:
+                # 指数使用stock_zh_index_daily函数
+                df = ak.stock_zh_index_daily(symbol=akshare_symbol)
+                
+                if df is None or df.empty:
+                    self.logger.warning(f"No data retrieved for {index_code}")
+                    return None
+                
+                # 转换日期格式
+                df['date'] = pd.to_datetime(df['date'])
+                
+                # 筛选日期范围
+                mask = (df['date'] >= start_date) & (df['date'] <= end_date)
+                df = df[mask].copy()
             
-            if df is None or df.empty:
-                self.logger.warning(f"No data retrieved for {index_code}")
-                return None
-            
-            # 转换日期格式
-            df['date'] = pd.to_datetime(df['date'])
-            
-            # 筛选日期范围
-            mask = (df['date'] >= start_date) & (df['date'] <= end_date)
-            df = df[mask].copy()
-            
-            # 计算涨跌幅
+            # 计算涨跌幅（如果不存在）
             if 'pct_change' not in df.columns:
                 df['pct_change'] = df['close'].pct_change() * 100
             
