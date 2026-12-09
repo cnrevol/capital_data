@@ -38,25 +38,36 @@ class DataCollector:
         
         # 加载配置
         self.config_path = Path(config_path)
-        self.SUPPORTED_INDICES = self._load_config()
+        self.config = self._load_full_config()
+        self.SUPPORTED_INDICES = self.config.get('indices', {})
+        self.adjust_type = self.config.get('adjust_type', 'qfq')  # 默认使用前复权
         
         # 创建必要的目录
         self._create_directories()
     
-    def _load_config(self):
-        """从配置文件加载指数配置"""
+    def _load_full_config(self):
+        """从配置文件加载完整配置"""
         if not self.config_path.exists():
             self.logger.warning(f"Configuration file not found: {self.config_path}, using default config")
-            return self._get_default_config()
+            return {
+                'adjust_type': 'qfq',
+                'indices': self._get_default_config()
+            }
         
         try:
             with open(self.config_path, 'r', encoding='utf-8') as f:
                 config = json.load(f)
             self.logger.info(f"Loaded configuration from {self.config_path}")
-            return config.get('indices', {})
+            # 确保配置包含adjust_type
+            if 'adjust_type' not in config:
+                config['adjust_type'] = 'qfq'
+            return config
         except Exception as e:
             self.logger.error(f"Failed to load configuration: {str(e)}, using default config")
-            return self._get_default_config()
+            return {
+                'adjust_type': 'qfq',
+                'indices': self._get_default_config()
+            }
     
     def _get_default_config(self):
         """获取默认配置"""
@@ -154,12 +165,16 @@ class DataCollector:
                 start_date_str = start_date.replace('-', '')
                 end_date_str = end_date.replace('-', '')
                 
+                # 获取复权类型配置
+                adjust = self.adjust_type  # 使用配置的复权类型
+                self.logger.info(f"Using adjust type: {adjust} for ETF {index_code}")
+                
                 df = ak.stock_zh_a_hist(
                     symbol=akshare_symbol,
                     period='daily',
                     start_date=start_date_str,
                     end_date=end_date_str,
-                    adjust=''
+                    adjust=adjust
                 )
                 
                 if df is None or df.empty:
@@ -237,6 +252,69 @@ class DataCollector:
             self.logger.error(f"Failed to save data for {index_code}: {str(e)}")
             return False
     
+    def fetch_dividend_data(self, index_code):
+        """
+        获取ETF的分红数据
+        
+        Args:
+            index_code: ETF代码，如 '159380.SZ'
+            
+        Returns:
+            DataFrame: 包含分红数据，如果没有分红数据则返回None
+        """
+        if index_code not in self.SUPPORTED_INDICES:
+            raise ValueError(f"不支持的代码: {index_code}")
+        
+        index_info = self.SUPPORTED_INDICES[index_code]
+        data_type = index_info.get('data_type', 'index')
+        
+        # 只有ETF才有分红数据
+        if data_type != 'etf':
+            self.logger.info(f"{index_code} is not an ETF, skipping dividend data")
+            return None
+        
+        akshare_symbol = index_info['akshare_symbol']
+        self.logger.info(f"Fetching dividend data for {index_info['name']} ({index_code})")
+        
+        try:
+            # 使用akshare的fund_etf_dividend_sina函数获取ETF分红数据
+            df = ak.fund_etf_dividend_sina(symbol=akshare_symbol)
+            
+            if df is None or df.empty:
+                self.logger.info(f"No dividend data available for {index_code}")
+                return None
+            
+            self.logger.info(f"Successfully retrieved {len(df)} dividend records for {index_code}")
+            return df
+            
+        except Exception as e:
+            self.logger.warning(f"Failed to fetch dividend data for {index_code}: {str(e)}")
+            return None
+    
+    def save_dividend_to_csv(self, df, index_code):
+        """
+        保存分红数据到CSV文件
+        
+        Args:
+            df: 分红数据DataFrame
+            index_code: ETF代码
+        """
+        if df is None or df.empty:
+            self.logger.info(f"No dividend data to save for {index_code}")
+            return False
+        
+        index_info = self.SUPPORTED_INDICES[index_code]
+        filename = f"{index_code.replace('.', '_')}_{index_info['name']}_dividend.csv"
+        filepath = self.dividends_dir / filename
+        
+        try:
+            df.to_csv(filepath, index=False, encoding='utf-8-sig')
+            self.logger.info(f"Dividend data saved to: {filepath}")
+            return True
+        except Exception as e:
+            self.logger.error(f"Failed to save dividend data for {index_code}: {str(e)}")
+            return False
+    
     def fetch_and_save(self, index_code, start_date=None, end_date=None):
         """
         获取并保存指数数据（组合操作）
@@ -249,10 +327,20 @@ class DataCollector:
         Returns:
             bool: 是否成功
         """
+        # 获取并保存指数/ETF数据
         df = self.fetch_index_data(index_code, start_date, end_date)
+        success = False
         if df is not None:
-            return self.save_to_csv(df, index_code)
-        return False
+            success = self.save_to_csv(df, index_code)
+        
+        # 如果是ETF，同时获取并保存分红数据
+        index_info = self.SUPPORTED_INDICES.get(index_code, {})
+        if index_info.get('data_type') == 'etf':
+            dividend_df = self.fetch_dividend_data(index_code)
+            if dividend_df is not None:
+                self.save_dividend_to_csv(dividend_df, index_code)
+        
+        return success
     
     def update_all_indices(self, start_date=None, end_date=None):
         """
